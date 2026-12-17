@@ -35,6 +35,8 @@ dunce = "1"
 # cfg(desktop) is not a Cargo predicate; list the platforms.
 [target.'cfg(any(target_os = "windows", target_os = "linux", target_os = "macos"))'.dependencies]
 tauri-plugin-single-instance = "2"
+# The talk key held in any app (voice-first, 2026-12-17). Linux: X11 only (Wayland has no global keys).
+tauri-plugin-global-shortcut = "2"
 
 # Browser "Save screenshot": WKWebView's own snapshot (no screen-recording permission needed).
 [target.'cfg(target_os = "macos")'.dependencies]

@@ -84,7 +84,10 @@ You only do this once; updates install from inside BHAI. Voice input asks for th
   **BHAI for Chrome**, one tab of your own Chrome. Page text is always treated as untrusted.
 - **Internet**: web search and page reading; each new site asks once per chat (or "Allow always").
 - **App control**: the AI can look at and use other apps (macOS Accessibility, Windows UI Automation, Linux
-  AT-SPI) — every click and every typing step asks, even in Bypass.
+  AT-SPI). Typing and anything that may send, delete, pay or confirm always asks, even in Bypass; in Auto and
+  Bypass only harmless moves run without a card (tabs, list rows, Next/Back/More buttons, scrolling, arrow keys).
+- **Voice-first**: a talk key that works in every app, a floating ask bar, an on-screen pointer, Guide mode,
+  instant commands and Esc-twice stop.
 - **Mail** (IMAP: Gmail with an app password, your own domain …): list, search, read and write **drafts**.
   BHAI never sends, deletes or moves mail, and reading never marks anything as read.
 - **Connectors (MCP)**: online servers (sign-in in your browser) and local ones; anything that sends, posts,
@@ -119,6 +122,12 @@ You only do this once; updates install from inside BHAI. Voice input asks for th
 - **Backup & restore**: *Settings › Backup & restore* — everything except downloaded models, locked with your
   password. Restore applies at the next start.
 - **Servers, Mail, Connectors**: each has its own page in Settings. Nothing is sent anywhere until you add it.
+- **Voice-first**: hold **⌃⇧Space** (Ctrl+Shift+Space on Windows/Linux) in any app, speak, let go. A small bar
+  at the top of the screen shows what BHAI is doing; it works in its own *Voice* chat. Short requests ("scroll
+  down", "next tab", "zoom in", "click Save", "type hello", "again") run at once without the model. The pointer
+  button in the bar turns on **Guide mode**: BHAI points and explains instead of clicking. Press **Esc twice**
+  to stop; touching the mouse or keyboard pauses it. *Settings › Voice-first* for the key, reading answers
+  aloud, the pointer and your own notes per app. On Linux the talk key needs an X11 (Xorg) session.
 
 ## 🧩 BHAI for Chrome
 

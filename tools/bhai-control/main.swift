@@ -472,9 +472,13 @@ func bringToFront(_ app: NSRunningApplication) {
 
 // The front-most on-screen window under a point must belong to the app (nothing covers the spot). With `window`
 // (a click by position): it must be exactly that window, not another window, sheet or pop-over of the same app.
+// BHAI's own click-through pointer overlay (window numbers from BHAI, BHAI_SKIP_WINDOWS), never another app's.
+let skipWindows: Set<Int> = Set((ProcessInfo.processInfo.environment["BHAI_SKIP_WINDOWS"] ?? "").split(separator: ",").compactMap { Int($0) })
+
 func checkPointOwned(_ pid: pid_t, _ p: CGPoint, window: CGWindowID? = nil) {
     for w in cgWindows() {
         if let a = w[kCGWindowAlpha as String] as? Double, a <= 0.01 { continue }
+        if cgOwner(w) == getppid(), skipWindows.contains(Int(cgNumber(w))) { continue }
         guard let r = cgBounds(w), r.contains(p) else { continue }
         if cgOwner(w) != pid { fail("covered: another app's window is over that spot") }
         if let want = window, cgNumber(w) != want { fail(changedMsg) }
@@ -721,6 +725,12 @@ guard let cmd = args.first else { fail("usage: bhai-control status|apps|tree|pre
 switch cmd {
 case "status":
     done(["accessibility": AXIsProcessTrusted(), "screen": CGPreflightScreenCaptureAccess()])
+
+case "idle":
+    // Seconds since the last hardware mouse/keyboard input (no permission needed). Events this helper posts
+    // count too: the caller compares with when its own last action ended.
+    let any = CGEventType(rawValue: ~0)!
+    done(["idle": CGEventSource.secondsSinceLastEventType(.hidSystemState, eventType: any)])
 
 case "apps":
     let front = NSWorkspace.shared.frontmostApplication?.processIdentifier

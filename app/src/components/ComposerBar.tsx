@@ -120,7 +120,7 @@ const PERMS: { key: Permission; label: string; desc: string }[] = [
   { key: "plan", label: "Plan", desc: "Looks around and writes a plan first; you start the work" },
   { key: "ask", label: "Ask first", desc: "Asks before every edit and command" },
   { key: "accept", label: "Accept edits", desc: "Edits files without asking; commands still ask" },
-  { key: "auto", label: "Auto", desc: "Edits, everyday commands and reading websites run without asking; risky ones (delete, sudo, git push, uploads, database drops…) still ask" },
+  { key: "auto", label: "Auto", desc: "Edits, everyday commands, reading websites and plain app clicks run without asking; risky ones (delete, sudo, git push, uploads, database drops, typing in apps…) still ask" },
   { key: "bypass", label: "Bypass permissions", desc: "Runs every edit and command and reads websites without asking, even risky ones" },
 ];
 
@@ -130,8 +130,8 @@ const PLAIN_DESC: Record<Permission, string> = {
   plan: "Writes a plan first; you start the work",
   ask: "Asks before every website, app action and server command",
   accept: "Same as Ask first here: no project files to edit",
-  auto: "Reads websites without asking; clicks, typing and sending still ask",
-  bypass: "Reads websites without asking; clicks, typing and sending still ask",
+  auto: "Reads websites and makes plain app clicks without asking; typing, sending, deleting and paying still ask",
+  bypass: "Reads websites and makes plain app clicks without asking; typing, sending, deleting and paying still ask",
 };
 
 /** The chat mode a permission needs: changing it changes the model's tools, so only between answers. */

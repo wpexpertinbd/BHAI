@@ -159,6 +159,16 @@ export const api = {
     return invoke<Chat>("rewind", { chatId, messageId, text, onEvent: ch });
   },
   stop: (chatId: string) => invoke<void>("stop", { chatId }),
+  talkSettings: () => invoke<TalkView>("talk_settings"),
+  setTalkSettings: (enabled: boolean, key: string, speakReplies: boolean, companion: boolean) =>
+    invoke<TalkView>("set_talk_settings", { enabled, key, speakReplies, companion }),
+  setAppNotes: (appName: string, notes: string[]) => invoke<TalkView>("set_app_notes", { appName, notes }),
+  voiceChat: () => invoke<string>("voice_chat"),
+  talkTarget: () => invoke<{ name: string; id: string } | null>("talk_target"),
+  askbarHide: () => invoke<void>("askbar_hide"),
+  setGuide: (chatId: string, on: boolean) => invoke<void>("set_guide", { chatId, on }),
+  talkHeld: () => invoke<boolean>("talk_held"),
+  openChatInMain: (chatId: string) => invoke<void>("open_chat_in_main", { chatId }),
   runningChats: () => invoke<string[]>("running_chats"),
   browserLayout: (rect: { x: number; y: number; w: number; h: number; vh: number } | null) => invoke<void>("browser_layout", { rect }),
   browserGo: (url: string) => invoke<void>("browser_go", { url }),
@@ -208,3 +218,6 @@ export function errText(e: unknown): string {
     return String(e);
   }
 }
+
+/** Voice-first settings (bhai_core::talk). `problem`: why the talk key is not active, or "". */
+export interface TalkView { enabled: boolean; key: string; label: string; speak_replies: boolean; companion: boolean; notes: Record<string, string[]>; problem: string }

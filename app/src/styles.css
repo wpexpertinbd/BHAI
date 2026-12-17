@@ -948,3 +948,33 @@ button.model-row:hover:not(:disabled) { border-color: color-mix(in srgb, var(--f
 .pictures-choice.off { opacity: 0.55; cursor: default; }
 .pictures-choice input { margin-top: 3px; flex-shrink: 0; }
 .pictures-choice-text { display: flex; flex-direction: column; min-width: 0; overflow-wrap: anywhere; }
+
+/* Floating ask bar (view=askbar) and on-screen companion (view=companion), voice-first 2026-12-17. */
+:root[data-view="askbar"], :root[data-view="askbar"] body { background: var(--bg); overflow: hidden; }
+.askbar { display: flex; flex-direction: column; gap: 6px; padding: 10px 12px; min-width: 0; border: 1px solid var(--line); border-radius: 12px; background: var(--bg); color: var(--fg); font-size: 13px; }
+.askbar-row { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.askbar-form { display: flex; flex: 1; gap: 6px; min-width: 0; }
+.askbar-input { flex: 1; min-width: 0; min-height: 36px; padding: 6px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--composer-bg); color: var(--fg); font: inherit; }
+.askbar-btn { flex-shrink: 0; display: inline-flex; align-items: center; justify-content: center; width: 36px; height: 36px; border: 0; border-radius: 8px; background: transparent; color: var(--fg); cursor: pointer; }
+.askbar-btn:hover:not(:disabled) { background: var(--row-hover); }
+.askbar-btn:disabled { opacity: 0.4; cursor: default; }
+.askbar-btn.danger { color: var(--bad); }
+.askbar-btn.on { color: #1aa37a; background: color-mix(in srgb, #1aa37a 14%, transparent); }
+.askbar-dot { flex-shrink: 0; display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; border-radius: 50%; color: var(--fg); opacity: 0.6; }
+.askbar-dot.listening { background: var(--bad); color: #fff; opacity: 1; animation: askbar-pulse 1.2s ease-in-out infinite; }
+.askbar-dot.hearing, .askbar-dot.working { background: var(--accent-soft); color: var(--accent); opacity: 1; }
+@keyframes askbar-pulse { 50% { box-shadow: 0 0 0 6px color-mix(in srgb, var(--bad) 25%, transparent); } }
+.askbar-heard { font-style: italic; opacity: 0.8; overflow-wrap: anywhere; }
+.askbar-status { opacity: 0.75; overflow-wrap: anywhere; }
+.askbar-answer { max-height: 220px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.45; }
+.askbar-note { color: var(--warn); overflow-wrap: anywhere; }
+.askbar-card { display: flex; flex-direction: column; gap: 6px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 10px; background: var(--warn-bg); }
+.askbar-card-text { white-space: pre-wrap; overflow-wrap: anywhere; }
+.askbar-card-cmd { margin: 0; max-height: 120px; overflow: auto; padding: 6px 8px; border-radius: 6px; background: var(--code-bg); font-family: var(--mono); font-size: 12px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.askbar-card-btns { display: flex; justify-content: flex-end; gap: 6px; }
+:root[data-view="companion"], :root[data-view="companion"] body { background: transparent !important; overflow: hidden; pointer-events: none; }
+.companion { position: fixed; left: 0; top: 0; transition: transform 0.45s cubic-bezier(0.2, 0.8, 0.2, 1); pointer-events: none; }
+.companion-arrow { position: absolute; left: -3px; top: -2px; filter: drop-shadow(0 2px 4px rgba(0,0,0,0.35)); }
+.companion-ring { position: absolute; left: -14px; top: -14px; width: 28px; height: 28px; border: 2px solid; border-radius: 50%; animation: companion-ripple 1.1s ease-out infinite; }
+@keyframes companion-ripple { from { transform: scale(0.4); opacity: 0.9; } to { transform: scale(1.6); opacity: 0; } }
+.companion-label { position: absolute; left: 22px; top: 18px; max-width: 320px; padding: 4px 8px; border-radius: 8px; color: #fff; font: 12px/1.35 -apple-system, "Segoe UI", system-ui, sans-serif; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; box-shadow: 0 2px 8px rgba(0,0,0,0.25); }

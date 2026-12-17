@@ -8,14 +8,16 @@
 //!   when the helper is in the app bundle (macOS, Windows, Linux).
 //! - Windows/Linux: an app's class is the stricter of `control::classify` and the helper's own lists
 //!   (`os_class`, the very file the helper uses), checked here before any card.
-//! - The first look at an app in a chat asks ("mac_app" card); every press, click, scroll, key and piece of typing
-//!   asks every time ("mac" card). NO permission mode covers them: not Accept edits, not Auto, not Bypass.
+//! - The first look at an app in a chat asks ("mac_app" card), in every mode. Actions ask every time ("mac" card),
+//!   except that Auto and Bypass cover `Plan::free` ones (named presses with no warning that commit nothing,
+//!   scrolls, navigation keys). Typing, set text, pixel clicks and warned actions ask even in Bypass.
 //! - What an app class may do, password fields, blocked keys and stale looks are checked by `control::Session::plan`
 //!   before any card; the helper checks again.
 //! - Stop kills a running helper at once and forgets this chat's allowed apps, looks and pictures.
 
 use std::collections::HashMap;
 use std::path::PathBuf;
+use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -85,6 +87,8 @@ pub struct Mac {
     pub tmp: PathBuf,
     /// This chat's state (kept by the app per chat; cleared on Stop and when the chat is deleted).
     pub state: Shared,
+    /// The user's notes per app: added to a look at that app.
+    pub talk: Option<Arc<crate::talk::Talk>>,
 }
 
 impl Mac {
@@ -142,6 +146,7 @@ fn label(tool: &str, app: &str) -> String {
         "mac_type" => format!("Type in {app}"),
         "mac_key" => format!("Press a key in {app}"),
         "mac_scroll" => format!("Scroll in {app}"),
+        "mac_point" => format!("Point in {app}"),
         _ => format!("Use {app}"),
     }
 }
@@ -159,9 +164,9 @@ pub fn allow_note(class: control::AppClass) -> &'static str {
     match class {
         control::AppClass::ReadOnly => "BHAI may read this app's window. It cannot click or type here.",
         control::AppClass::ClickOnly => {
-            "BHAI may read this app's window, and click, press and scroll with your yes each time. It never types here."
+            "BHAI may read this app's window, and click, press and scroll: with your yes each time, or without asking in Auto and Bypass for plain clicks and scrolling. It never types here."
         }
-        _ => "BHAI may read this app's window and menus. Every click, key press and piece of typing still asks you first.",
+        _ => "BHAI may read this app's window and menus. Typing and anything that may send, delete or pay always asks you first; other clicks and keys ask too, except in Auto and Bypass.",
     }
 }
 
@@ -185,6 +190,51 @@ async fn helper(mac: &Mac, rc: &RunCtx, args: Vec<String>, stdin: Option<String>
         Ok(Ok(v)) => Ok(v),
         Ok(Err(e)) => Err(e.to_string()),
         Err(_) => Err("app control failed".into()),
+    }
+}
+
+/// When BHAI's last action in another app (or the user's yes on a card) ended: input after it is the user's.
+static LAST_OURS: Mutex<Option<std::time::Instant>> = Mutex::new(None);
+/// The user counts as busy for this long after their last mouse or keyboard input.
+const USER_QUIET: f64 = 1.5;
+/// Longest pause before the action gives up and the model is told to ask the user.
+const PAUSE_MAX: Duration = Duration::from_secs(120);
+pub const PAUSE_PROGRESS: &str = "Paused while you use the mouse or keyboard. BHAI goes on when you stop (Esc twice stops).";
+
+/// Is the user's mouse/keyboard input newer than BHAI's own last action? (None: this system can't tell.)
+fn user_busy(idle: Option<f64>, ours_ago: Option<f64>) -> bool {
+    match idle {
+        Some(i) => i < USER_QUIET && ours_ago.is_none_or(|o| i + 0.3 < o),
+        None => false,
+    }
+}
+
+/// Touching the mouse or keyboard pauses app control (voice-first, 2026-12-17): before each action, wait while
+/// the user's own input is newer than ours. The helper's `idle` answers how long ago the last input was.
+async fn wait_for_user(host: &dyn Host, mac: &Mac, rc: &RunCtx) -> std::result::Result<(), String> {
+    let started = std::time::Instant::now();
+    let mut said = false;
+    loop {
+        let idle = helper(mac, rc, vec!["idle".into()], None, Duration::from_secs(2)).await.ok().and_then(|v| v.get("idle").and_then(Value::as_f64));
+        let ours = LAST_OURS.lock().unwrap().map(|t| t.elapsed().as_secs_f64());
+        if !user_busy(idle, ours) {
+            if said {
+                host.emit(Event::Progress { text: String::new() });
+            }
+            return Ok(());
+        }
+        if started.elapsed() > PAUSE_MAX {
+            host.emit(Event::Progress { text: String::new() });
+            return Err("The user kept using the mouse or keyboard, so BHAI did not act. Ask them whether to go on.".into());
+        }
+        if !said {
+            host.emit(Event::Progress { text: PAUSE_PROGRESS.into() });
+            said = true;
+        }
+        tokio::select! {
+            _ = tokio::time::sleep(Duration::from_millis(400)) => {}
+            _ = rc.cancel.cancelled() => return Err("Stopped by the user.".into()),
+        }
     }
 }
 
@@ -279,6 +329,9 @@ pub async fn call(host: &dyn Host, name: &str, args: &str, mode: &Mode, vision: 
     if !v.is_object() {
         return ToolOutcome::err(name, first, "the arguments must be a JSON object".into());
     }
+    if rc.perms.guide.load(Ordering::SeqCst) && !matches!(name, "mac_apps" | "mac_look" | "mac_point") {
+        return ToolOutcome::err(name, first, "Guide mode is on: do not act in the app. Point at the thing with mac_point and tell the user what to do.".into());
+    }
     if name == "mac_look" {
         // Checked before the user is asked to allow an app that BHAI could not read anyway.
         match status(mac, rc).await {
@@ -319,7 +372,19 @@ pub async fn call(host: &dyn Host, name: &str, args: &str, mode: &Mode, vision: 
         Err(e) => return ToolOutcome::err(name, summary, e),
     };
     if name == "mac_look" {
-        look(host, mac, rc, &app, plan, vision).await
+        let mut o = look(host, mac, rc, &app, plan, vision).await;
+        if matches!(o.record.status, crate::model::ToolStatus::Ok) {
+            if let Some(n) = mac.talk.as_ref().and_then(|t| t.notes_for(&app.name)) {
+                o.model_text.push_str("\n\n");
+                o.model_text.push_str(&n);
+            }
+        }
+        o
+    } else if name == "mac_point" {
+        let (x, y) = plan.point.unwrap_or_default();
+        host.emit(Event::Pointer { x, y, label: plan.card.clone(), guide: true });
+        let shown = format!("Pointed at it in {}: {}", control::defang(&control::one_line(&app.name, 60)), plan.card);
+        ToolOutcome::ok(name, summary, "The user now sees your pointer and label there.".into(), shown)
     } else {
         act(host, mac, rc, name, plan).await
     }
@@ -458,13 +523,28 @@ async fn act(host: &dyn Host, mac: &Mac, rc: &RunCtx, name: &str, plan: control:
         (fw > 0.0 && fh > 0.0).then(|| (data, [((x - fx) / fw).clamp(0.0, 1.0), ((y - fy) / fh).clamp(0.0, 1.0)]))
     });
     let card = card_summary(&plan.card, plan.risk);
-    match agent::ask_full(host, rc, "mac", &card, None, plan.text.clone(), shot, &never_covered).await {
-        Decision::Allow => {}
-        Decision::Deny(r) => return ToolOutcome::denied(name, summary, &r),
-        _ => return ToolOutcome::denied(name, summary, "Every action in another app needs its own approval."),
+    if let Some((x, y)) = plan.point {
+        host.emit(Event::Pointer { x, y, label: control::one_line(&plan.card, 60), guide: false });
+    }
+    // Auto and Bypass cover only the plan's free actions (his "Only risky", 2026-12-17); a card that waits is
+    // answered when the user switches to one of them.
+    let free = plan.free && plan.risk.is_none();
+    let covered = || free && (rc.perms.commands.load(Ordering::SeqCst) || rc.perms.bypass.load(Ordering::SeqCst));
+    if !covered() {
+        match agent::ask_full(host, rc, "mac", &card, None, plan.text.clone(), shot, &covered).await {
+            Decision::Allow => {}
+            Decision::Deny(r) => return ToolOutcome::denied(name, summary, &r),
+            _ => return ToolOutcome::denied(name, summary, "Every action in another app needs its own approval."),
+        }
+        // The click on Allow was the user's own input: not a reason to pause.
+        *LAST_OURS.lock().unwrap() = Some(std::time::Instant::now());
+    }
+    if let Err(e) = wait_for_user(host, mac, rc).await {
+        return ToolOutcome::err(name, summary, e);
     }
     host.emit(Event::Progress { text: format!("{CONTROL_PROGRESS}{}", control::one_line(&plan.app, 60)) });
     let r = helper(mac, rc, plan.args.clone(), plan.stdin.clone(), plan.timeout).await;
+    *LAST_OURS.lock().unwrap() = Some(std::time::Instant::now());
     host.emit(Event::Progress { text: String::new() });
     // Whatever happened, the window may have changed: a pixel click needs a fresh look.
     if !rc.cancel.is_cancelled() {
@@ -558,7 +638,9 @@ mod tests {
         let tree = r#"{"app":"TextEdit","pid":7,"window":{"title":"Untitled","frame":[0,0,800,600],"id":5},"snapshot":"s1","focus":{"i":3,"fp":"AXTextArea|||"},"count":3,"cut":false,"elements":[
 {"i":1,"role":"AXButton","subrole":"","title":"Save","enabled":true,"focused":false,"frame":[10,10,40,20],"secure":false,"fp":"AXButton||Save|"},
 {"i":2,"role":"AXButton","subrole":"","title":"Delete","enabled":true,"focused":false,"frame":[60,10,40,20],"secure":false,"fp":"AXButton||Delete|"},
-{"i":3,"role":"AXTextArea","subrole":"","title":"","value":"hi","enabled":true,"focused":true,"frame":[0,40,800,560],"secure":false,"fp":"AXTextArea|||"}]}"#
+{"i":3,"role":"AXTextArea","subrole":"","title":"","value":"hi","enabled":true,"focused":true,"frame":[0,40,800,560],"secure":false,"fp":"AXTextArea|||"},
+{"i":4,"role":"AXButton","subrole":"","title":"Next Page","enabled":true,"focused":false,"frame":[110,10,40,20],"secure":false,"fp":"AXButton||Next Page|"},
+{"i":5,"role":"AXButton","subrole":"","title":"","enabled":true,"focused":false,"frame":[160,10,20,20],"secure":false,"fp":"AXButton|||"}]}"#
             .replace('\n', "");
         let apps = r#"{"apps":[{"name":"TextEdit","bundle_id":"com.apple.TextEdit","pid":7,"frontmost":true,"refused":false},
 {"name":"Safari","bundle_id":"com.apple.Safari","pid":8,"frontmost":false,"refused":false},
@@ -609,7 +691,7 @@ mod tests {
             agent_compact: false,
             suggest: false,
             made: None,
-            mac: Some(Mac { helper, tmp: dir.path().join("tmp"), state: Default::default() }),
+            mac: Some(Mac { helper, tmp: dir.path().join("tmp"), state: Default::default(), talk: None }),
             vision_later: None,
         };
         Rig { dir, rc, host: FakeHost { events: Default::default(), approvals, answer } }
@@ -686,6 +768,81 @@ mod tests {
         assert_eq!(log.matches("press ").count(), presses);
         assert_eq!(log.matches("type ").count(), types);
         assert!(!log.contains("tree com.apple.Safari"));
+    }
+
+    /// His "Only risky" (2026-12-17): Auto and Bypass cover named presses that commit nothing, scrolls and
+    /// navigation keys; typing, unnamed buttons, commit/warned buttons, other keys and pixel clicks still ask.
+    #[tokio::test]
+    async fn auto_and_bypass_cover_only_free_actions() {
+        for (edits, commands, bypass) in [(true, true, false), (true, true, true)] {
+            let r = rig(true, OK_PRESS, Some(Decision::Allow));
+            r.rc.perms.set(edits, commands, bypass);
+            r.call("mac_look", json!({"app": "TextEdit"})).await;
+            assert_eq!(r.host.cards().len(), 1, "the first look still asks in every mode");
+            for (tool, args) in [
+                ("mac_press", json!({"app": "TextEdit", "element": 4})),
+                ("mac_scroll", json!({"app": "TextEdit", "direction": "down"})),
+                ("mac_key", json!({"app": "TextEdit", "keys": "pagedown"})),
+            ] {
+                let o = r.call(tool, args.clone()).await;
+                assert!(ok(&o), "{tool} {args}: {}", o.model_text);
+            }
+            assert_eq!(r.host.cards().len(), 1, "free actions ran without a card: {:?}", r.host.cards());
+            for (tool, args) in [
+                ("mac_press", json!({"app": "TextEdit", "element": 1})), // Save commits
+                ("mac_press", json!({"app": "TextEdit", "element": 2})), // Delete warns
+                ("mac_press", json!({"app": "TextEdit", "element": 5})), // unnamed icon
+                ("mac_type", json!({"app": "TextEdit", "text": "hi"})),
+                ("mac_set_text", json!({"app": "TextEdit", "element": 3, "text": "hi"})),
+                ("mac_key", json!({"app": "TextEdit", "keys": "return"})),
+                ("mac_key", json!({"app": "TextEdit", "keys": "cmd+v"})),
+                ("mac_key", json!({"app": "TextEdit", "keys": "shift+tab"})), // leaving a field can save it
+            ] {
+                let before = r.host.cards().len();
+                r.call(tool, args.clone()).await;
+                assert_eq!(r.host.cards().len(), before + 1, "{tool} {args} ran without a card");
+            }
+        }
+        // Below Auto (Accept edits) even a free action asks.
+        let r = rig(true, OK_PRESS, Some(Decision::Allow));
+        r.rc.perms.set(true, false, false);
+        r.call("mac_look", json!({"app": "TextEdit"})).await;
+        r.call("mac_press", json!({"app": "TextEdit", "element": 4})).await;
+        assert_eq!(r.host.cards().len(), 2);
+    }
+
+    /// Guide mode: looks and pointing only; pointing never asks and never runs the helper.
+    #[tokio::test]
+    async fn guide_mode_points_and_never_acts() {
+        let r = rig(true, OK_PRESS, Some(Decision::Allow));
+        r.rc.perms.guide.store(true, Ordering::SeqCst);
+        r.call("mac_look", json!({"app": "TextEdit"})).await;
+        let o = r.call("mac_point", json!({"app": "TextEdit", "element": 1, "label": "Save is here"})).await;
+        assert!(ok(&o), "{}", o.model_text);
+        assert_eq!(r.host.cards().len(), 1, "pointing asks nothing");
+        for (tool, args) in [
+            ("mac_press", json!({"app": "TextEdit", "element": 4})),
+            ("mac_scroll", json!({"app": "TextEdit", "direction": "down"})),
+            ("mac_type", json!({"app": "TextEdit", "text": "x"})),
+        ] {
+            let o = r.call(tool, args).await;
+            assert!(!ok(&o) && o.model_text.contains("Guide mode"), "{tool}: {}", o.model_text);
+        }
+        assert!(!r.log().contains("press ") && !r.log().contains("scroll "), "{}", r.log());
+    }
+
+    #[test]
+    fn pauses_only_for_the_users_own_input() {
+        // No answer from the system: never pauses.
+        assert!(!user_busy(None, None));
+        // Input 0.2 s ago, BHAI never acted: the user's.
+        assert!(user_busy(Some(0.2), None));
+        // Input 0.2 s ago, BHAI acted 0.25 s ago: that input was BHAI's own typing.
+        assert!(!user_busy(Some(0.2), Some(0.25)));
+        // Input 0.2 s ago, BHAI acted 3 s ago: the user's.
+        assert!(user_busy(Some(0.2), Some(3.0)));
+        // Quiet long enough.
+        assert!(!user_busy(Some(2.0), Some(9.0)));
     }
 
     #[tokio::test]

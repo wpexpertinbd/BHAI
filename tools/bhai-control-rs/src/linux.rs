@@ -524,6 +524,16 @@ impl Linux {
         Some([t.dst_x as f64, t.dst_y as f64, g.width as f64, g.height as f64])
     }
 
+    /// A window of BHAI itself (the helper's parent) that takes no mouse input: the on-screen pointer.
+    fn bhai_overlay(&self, w: Window) -> bool {
+        use x11rb::protocol::shape::{self, SK};
+        let Some((c, _)) = self.x.as_ref() else { return false };
+        if self.x_pid(w) != std::os::unix::process::parent_id() {
+            return false;
+        }
+        shape::get_rectangles(c, w, SK::INPUT).ok().and_then(|r| r.reply().ok()).is_some_and(|r| r.rectangles.is_empty())
+    }
+
     fn x_pid(&self, w: Window) -> u32 {
         self.prop32(w, "_NET_WM_PID", AtomEnum::CARDINAL).first().copied().unwrap_or(0)
     }
@@ -635,7 +645,8 @@ impl Linux {
 
     fn point_owned(&self, app: &LinApp, x: f64, y: f64, window: Option<u64>) -> Res<()> {
         let list = self.stacking();
-        let top = list.iter().rev().copied().find(|w| self.x_rect(*w).is_some_and(|r| proto::contains(r, x, y)));
+        // BHAI's own click-through pointer overlay (input shape empty) never counts as covering.
+        let top = list.iter().rev().copied().find(|w| self.x_rect(*w).is_some_and(|r| proto::contains(r, x, y)) && !self.bhai_overlay(*w));
         let Some(top) = top else { return Err("outside: that spot is not in one of this app's windows".into()) };
         let mine = self.x_pid(top) == app.pid || window == Some(top as u64);
         if !mine {
@@ -840,6 +851,15 @@ impl Walk<'_> {
 impl Backend for Linux {
     type El = El;
     type App = LinApp;
+
+    fn idle(&self) -> Option<f64> {
+        if self.session == Session::Wayland {
+            return None;
+        }
+        let (c, root) = self.x.as_ref()?;
+        let r = x11rb::protocol::screensaver::query_info(c, *root).ok()?.reply().ok()?;
+        Some(r.ms_since_user_input as f64 / 1000.0)
+    }
 
     fn status(&self) -> Value {
         let session = if self.session == Session::Wayland { "wayland" } else { "x11" };

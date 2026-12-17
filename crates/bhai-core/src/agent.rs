@@ -55,6 +55,9 @@ pub enum Event {
     Done,
     /// The background-task list changed.
     Tasks,
+    /// App control: the on-screen companion moves here (screen coordinates of the control helper). `guide` =
+    /// only pointing (Guide mode), not about to act. Not sent to the window.
+    Pointer { x: f64, y: f64, label: String, guide: bool },
     /// The server refused a request as too large and named its limit (tokens): the host remembers it for the
     /// chat's API connection, so later requests fit from the start. Not sent to the window.
     LearnedLimit { tokens: u32 },
@@ -104,9 +107,12 @@ pub struct Perms {
     pub edits: AtomicBool,
     /// "Auto": commands that `shell::risky` does not flag.
     pub commands: AtomicBool,
-    /// "Bypass permissions": every edit and command without asking (browser sites, clicks and typing still ask:
+    /// "Bypass permissions": every edit and command without asking (browser sites, typing and warned/unnamed app
+    /// clicks still ask; plain app clicks are free, see control.rs:
     /// web pages are untrusted).
     pub bypass: AtomicBool,
+    /// Guide mode (ask bar): app control may only look and point (`mac_point`), never press, type, click or scroll.
+    pub guide: AtomicBool,
     pub changed: tokio::sync::Notify,
     /// A thinking level chosen while the chat is answering: used from the next model call (Some(None) = default).
     pub effort: std::sync::Mutex<Option<Option<String>>>,
@@ -3258,6 +3264,106 @@ async fn agent_call(host: &dyn Host, args: &str, root: &ProjectRoot, mode: &Mode
         o.record.status = ToolStatus::Error;
     }
     o
+}
+
+/// The previous instant steps per chat ("again", "a little more"), while BHAI runs.
+static INSTANT_LAST: std::sync::LazyLock<Mutex<HashMap<String, Vec<crate::instant::Step>>>> = std::sync::LazyLock::new(Default::default);
+
+/// Is the latest message an instant command for the app in front (no model needed)? `app_id`/`app_name` = the
+/// app that was in front at the talk key press, as the app shell recorded it (never taken from message text).
+/// Only when every step is allowed in that app (browsers are look-only, editors are never typed into): else the
+/// model answers, with its own tools.
+pub fn instant_steps(chat: &Chat, app_id: &str, app_name: &str) -> Option<(String, Vec<crate::instant::Step>)> {
+    use crate::instant::Step;
+    if chat.mode != Mode::Work || chat.agent.is_some() || chat.image_mode || app_id.is_empty() {
+        return None;
+    }
+    let m = chat.messages.last().filter(|m| m.role == Role::User)?;
+    let last = INSTANT_LAST.lock().unwrap().get(&chat.id).cloned();
+    let steps = crate::instant::parse(&m.content, last.as_deref())?;
+    let class = crate::mac::app_class(app_id, app_name);
+    let ok = steps.iter().all(|s| match s {
+        Step::Tool(t, _) => crate::control::allowed(class, t).is_ok(),
+        Step::PressNamed(_) => crate::control::allowed(class, "mac_press").is_ok(),
+    });
+    ok.then(|| (app_id.to_string(), steps))
+}
+
+/// Runs an instant command through the normal `mac_*` tools (same cards and rules), with no model call.
+pub async fn run_instant(host: Arc<dyn Host>, mut chat: Chat, rc: RunCtx, app: String, steps: Vec<crate::instant::Step>) -> Chat {
+    use crate::instant::Step;
+    let host = host.as_ref();
+    let mut calls: Vec<(String, Value)> = vec![("mac_look".into(), json!({"app": app}))];
+    let mut named: Option<String> = None;
+    for s in &steps {
+        match s {
+            Step::Tool(t, a) => {
+                let mut a = a.clone();
+                a["app"] = json!(app);
+                calls.push((t.to_string(), a));
+            }
+            Step::PressNamed(n) => named = Some(n.clone()),
+        }
+    }
+    let mut reply = String::from("Done.");
+    for (i, (name, args)) in calls.iter().enumerate() {
+        if rc.cancel.is_cancelled() {
+            return chat;
+        }
+        let o = crate::mac::call(host, name, &args.to_string(), &chat.mode, false, &rc).await;
+        let ok = o.record.status == ToolStatus::Ok;
+        let failed = (!ok).then(|| o.record.output.clone()).filter(|t| !t.is_empty()).unwrap_or_else(|| o.model_text.clone());
+        let call_id = format!("call_{}", crate::new_id());
+        let mut a = Message::new(Role::Assistant);
+        a.tool_calls = vec![crate::model::ToolCall { id: call_id.clone(), name: name.clone(), arguments: args.to_string() }];
+        push_and_save(host, &mut chat, a);
+        let mut t = Message::new(Role::Tool);
+        t.tool_call_id = Some(call_id);
+        t.content = o.model_text;
+        t.tool = Some(o.record);
+        push_and_save(host, &mut chat, t);
+        if !ok {
+            reply = format!("Could not do that: {}", crate::control::one_line(&failed, 300));
+            break;
+        }
+        // After the look: "click <name>" becomes a press on the one element with that name.
+        if i == 0 {
+            if let Some(n) = &named {
+                let found = rc.mac.as_ref().and_then(|m| {
+                    let st = m.state.lock().unwrap();
+                    let snap = st.session.snapshot(&app)?;
+                    crate::instant::find_named(&snap.elements, n).map(|e| e.i)
+                });
+                match found {
+                    Some(i) => calls_push_press(&mut reply, &app, i, host, &mut chat, &rc).await,
+                    None => reply = format!("I couldn't find one thing called \u{201c}{}\u{201d} there. Say it another way, or ask me in more words.", crate::control::one_line(n, 60)),
+                }
+                break;
+            }
+        }
+    }
+    INSTANT_LAST.lock().unwrap().insert(chat.id.clone(), steps);
+    let mut m = Message::new(Role::Assistant);
+    m.content = reply;
+    push_and_save(host, &mut chat, m);
+    chat
+}
+
+async fn calls_push_press(reply: &mut String, app: &str, element: usize, host: &dyn Host, chat: &mut Chat, rc: &RunCtx) {
+    let args = json!({"app": app, "element": element});
+    let o = crate::mac::call(host, "mac_press", &args.to_string(), &chat.mode, false, rc).await;
+    if o.record.status != ToolStatus::Ok {
+        *reply = format!("Could not do that: {}", crate::control::one_line(&o.model_text, 300));
+    }
+    let call_id = format!("call_{}", crate::new_id());
+    let mut a = Message::new(Role::Assistant);
+    a.tool_calls = vec![crate::model::ToolCall { id: call_id.clone(), name: "mac_press".into(), arguments: args.to_string() }];
+    push_and_save(host, chat, a);
+    let mut t = Message::new(Role::Tool);
+    t.tool_call_id = Some(call_id);
+    t.content = o.model_text;
+    t.tool = Some(o.record);
+    push_and_save(host, chat, t);
 }
 
 /// "/claude <task>" or "/codex <task>" typed by the user: runs that AI at once, without the chat model

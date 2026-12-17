@@ -52,6 +52,10 @@ pub trait Backend {
     type App;
 
     fn status(&self) -> Value;
+    /// Seconds since the last mouse/keyboard input (None: this system can't tell, e.g. Wayland).
+    fn idle(&self) -> Option<f64> {
+        None
+    }
     fn apps(&self) -> Res<Vec<AppInfo>>;
     /// A running app by id; refused apps (`class`) and apps BHAI cannot control (Windows: run as administrator)
     /// are refused here.
@@ -247,6 +251,7 @@ pub fn run<B: Backend>(b: &B, mut a: Args) -> Res<Value> {
     let cmd = a.get(0).ok_or("usage: bhai-control status|apps|tree|press|focus|set|type|key|click|scroll|shot")?.to_string();
     match cmd.as_str() {
         "status" => Ok(b.status()),
+        "idle" => Ok(json!({"idle": b.idle()})),
         "apps" => {
             let list: Vec<Value> = b
                 .apps()?

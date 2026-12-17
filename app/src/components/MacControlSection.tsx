@@ -31,7 +31,7 @@ export function MacControlSection() {
   if (st && !st.available) return <p className="muted small">{appControlTitle} is not part of this build.</p>;
   const intro = (
     <p className="muted small">
-      In Work mode BHAI's own model can look at another open app and press its buttons, fill its fields and type. The first look at each app in a chat asks you, and every click, key and piece of typing asks again, in every permission mode. Browsers and {isMac ? "System Settings" : "system settings"} are look-only, terminals and code editors are never typed into, and password managers, money apps and password fields are never used.
+      In Work mode BHAI's own model can look at another open app and press its buttons, fill its fields and type. The first look at each app in a chat asks you. After that every click, key and piece of typing asks, except in Auto and Bypass, where choosing a tab, list row or table cell, buttons named only like Next, Back, More or Show, scrolling and moving keys (arrows, Tab, Page Down…) run without a card. Every other button, typing, clicks by position and unnamed icons always ask. Browsers and {isMac ? "System Settings" : "system settings"} are look-only, terminals and code editors are never typed into, and password managers, money apps and password fields are never used.
     </p>
   );
   if (!isMac) {

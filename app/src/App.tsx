@@ -391,13 +391,18 @@ export default function App() {
     const unB = listen("browser-reveal", () => setPanel("browser"));
     const un = listen("tray-new-chat", () => void newChat(null));
     const unU = listen("open-updates", () => setDialog({ kind: "settings" }));
+    // The ask bar: "Open in BHAI" and a new Voice chat.
+    const unO = listen<string>("open-chat", (e) => void openChat(e.payload));
+    const unC = listen("chats-changed", () => refreshChats());
     return () => {
+      void unO.then((f) => f());
+      void unC.then((f) => f());
       void unU.then((f) => f());
       window.removeEventListener("keydown", k);
       void un.then((f) => f());
       void unB.then((f) => f());
     };
-  }, [chat?.project_id, newChat]);
+  }, [chat?.project_id, newChat, openChat, refreshChats]);
 
   /** "+ New": no chat selected, so the start screen shows its chooser. Nothing is created until a pick. */
   function goHome() {
@@ -918,8 +923,8 @@ export default function App() {
           kind: "confirm",
           title: "Bypass permissions?",
           text: chat.project_id
-            ? "In this chat BHAI will run every edit and every command without asking, even risky ones (deleting files, sudo, git push, database drops), and read websites without asking. Browser sites, clicks and typing still ask. Use it only in a project you can restore."
-            : "In this chat BHAI will read websites without asking. Browser sites, app clicks and typing still ask.",
+            ? "In this chat BHAI will run every edit and every command without asking, even risky ones (deleting files, sudo, git push, database drops), and read websites and make plain app clicks without asking. Browser sites, typing in apps and app buttons that send, delete, pay or confirm still ask. Use it only in a project you can restore."
+            : "In this chat BHAI will read websites and make plain app clicks without asking. Browser sites, typing in apps and app buttons that send, delete, pay or confirm still ask.",
           action: "Bypass",
           danger: true,
           onYes: () => void apply().catch((e) => showError(errText(e))),

@@ -12,6 +12,7 @@ import { ChevronDown, ChevronRight, Download, FilePlus2, Gauge, X } from "lucide
 import { UpdatesSection } from "./Updates";
 import { ChromeSection } from "./ChromeSection";
 import { appControlTitle, MacControlSection } from "./MacControlSection";
+import { VoiceFirstSection } from "./VoiceFirstSection";
 import { listen } from "@tauri-apps/api/event";
 
 export function gb(n: number) {
@@ -467,6 +468,8 @@ export function SettingsDialog({ initial, dataDir, version, onSaved, onClose, on
         <ChromeSection value={s.ai_browser} onChange={(v) => setS({ ...s, ai_browser: v })} />
         <h3>{appControlTitle}</h3>
         <MacControlSection />
+        <h3>Voice-first</h3>
+        <VoiceFirstSection />
         <h3>Backup &amp; restore</h3>
         <BackupSection />
         <h3>Updates</h3>

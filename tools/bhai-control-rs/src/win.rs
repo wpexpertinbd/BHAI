@@ -696,6 +696,17 @@ impl Backend for Win {
                "note": if desk { "" } else { "A Windows sign-in or administrator prompt is showing." }})
     }
 
+    fn idle(&self) -> Option<f64> {
+        use windows::Win32::System::SystemInformation::GetTickCount;
+        use windows::Win32::UI::Input::KeyboardAndMouse::{GetLastInputInfo, LASTINPUTINFO};
+        let mut li = LASTINPUTINFO { cbSize: std::mem::size_of::<LASTINPUTINFO>() as u32, dwTime: 0 };
+        if !unsafe { GetLastInputInfo(&mut li) }.as_bool() {
+            return None;
+        }
+        // Both are 32-bit millisecond counters: wrapping_sub stays right across the 49-day wrap.
+        Some(unsafe { GetTickCount() }.wrapping_sub(li.dwTime) as f64 / 1000.0)
+    }
+
     fn apps(&self) -> Res<Vec<AppInfo>> {
         let fg = unsafe { GetForegroundWindow() };
         let front = if fg.0.is_null() { String::new() } else { self.app_of_window(fg) };

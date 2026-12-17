@@ -1,6 +1,8 @@
 import { Component, StrictMode, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import App from "./App";
+import AskBar from "./components/AskBar";
+import Companion from "./components/Companion";
 import "./styles.css";
 
 /** A crash in the view shows what went wrong (and a way back) instead of an empty window. */
@@ -24,10 +26,12 @@ class Crash extends Component<{ children: ReactNode }, { error: string | null }>
   }
 }
 
+// The same page serves the floating ask bar and the on-screen companion (talk_host.rs opens them with ?view=).
+const view = new URLSearchParams(location.search).get("view");
+document.documentElement.dataset.view = view ?? "main";
+
 createRoot(document.getElementById("root")!).render(
   <StrictMode>
-    <Crash>
-      <App />
-    </Crash>
+    <Crash>{view === "askbar" ? <AskBar /> : view === "companion" ? <Companion /> : <App />}</Crash>
   </StrictMode>,
 );

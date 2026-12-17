@@ -44,6 +44,8 @@ pub mod oauth;
 pub mod mcp;
 pub mod plugins;
 pub mod devservers;
+pub mod talk;
+pub mod instant;
 
 pub use reqwest;
 

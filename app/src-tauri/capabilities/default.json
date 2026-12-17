@@ -1,14 +1,18 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "Core window permissions only. NOTE: this does not bound BHAI's file access \u2014 BHAI's own commands (project tools) are callable by any script in this webview. What contains them: project roots come only from the native folder dialog (Rust side), every path is confined in bhai-core::paths, edits and commands wait for an approval, and the strict CSP + no remote content + no raw HTML in rendered answers keep foreign script out of the webview. The browser panel (webview 'browser') is in no capability, and lib.rs only_main() refuses every BHAI command from any webview but 'main'.",
+  "description": "Core window permissions only. NOTE: this does not bound BHAI's file access — BHAI's own commands (project tools) are callable by any script in this webview. What contains them: project roots come only from the native folder dialog (Rust side), every path is confined in bhai-core::paths, edits and commands wait for an approval, and the strict CSP + no remote content + no raw HTML in rendered answers keep foreign script out of the webview. The browser panel (webview 'browser') is in no capability, and lib.rs only_main() refuses every BHAI command from any webview but 'main' and the ask bar 'askbar' (BHAI's own page). 'companion' (the on-screen pointer) only listens to events.",
   "permissions": [
     "core:default",
     "core:window:allow-set-theme",
     "core:window:allow-show",
-    "core:window:allow-set-focus"
+    "core:window:allow-set-focus",
+    "core:window:allow-set-size",
+    "core:window:allow-start-dragging"
   ],
   "webviews": [
-    "main"
+    "main",
+    "askbar",
+    "companion"
   ]
 }

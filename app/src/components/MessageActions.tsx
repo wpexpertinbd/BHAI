@@ -22,6 +22,11 @@ export function stopSpeaking() {
   window.speechSynthesis.cancel();
 }
 
+/** Reads an answer aloud (Markdown cleaned first); the ask bar's "Speak replies". */
+export function speakAnswer(id: string, md: string) {
+  if (canSpeak) speak(id, speakable(md));
+}
+
 function speak(id: string, text: string) {
   // Cancelling fires the old utterance's end/error: those only clear the state when it is still theirs.
   window.speechSynthesis.cancel();

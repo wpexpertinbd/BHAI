@@ -17,6 +17,8 @@ mod chrome_link;
 mod engine_host;
 mod terminal;
 mod updater;
+mod stop_watch;
+mod talk_host;
 
 use bhai_core::agent::{self, Approvals, Decision, Event, Host, RunCtx};
 use bhai_core::engine::{Engine, EngineStatus, LocalModel};
@@ -157,6 +159,7 @@ pub(crate) fn bhai_data_base() -> Option<PathBuf> {
 
 struct ChannelHost {
     channel: Channel<Event>,
+    chat_id: String,
     store: Arc<Store>,
     usage: Arc<bhai_core::usage::Ledger>,
     /// Set when the model server reports a GPU/compute failure (see `engine::is_backend_failure`).
@@ -183,6 +186,22 @@ impl Host for ChannelHost {
                 }
             }
             return;
+        }
+        if let Event::Pointer { x, y, label, guide } = e {
+            if let Some(app) = APP.get() {
+                talk_host::companion(app, talk_host::Point { x, y, label, kind: if guide { "guide" } else { "act" }.into() });
+                if !guide {
+                    stop_watch::arm(app, &self.chat_id);
+                }
+            }
+            return;
+        }
+        if let Event::Progress { text } = &e {
+            if text.starts_with(bhai_core::mac::CONTROL_PROGRESS) {
+                if let Some(app) = APP.get() {
+                    stop_watch::arm(app, &self.chat_id);
+                }
+            }
         }
         if matches!(e, Event::Tasks) {
             if let Some(app) = APP.get() {
@@ -2486,6 +2505,7 @@ fn start_run(state: &AppState, mut slot: Slot, chat: Chat, project: Option<Proje
             helper: engine_host::sidecar(bhai_core::control::HELPER),
             tmp: data_root().join("tmp"),
             state: state.mac.lock().unwrap().entry(chat.id.clone()).or_default().clone(),
+            talk: APP.get().map(|a| a.state::<talk_host::TalkHost>().talk.clone()),
         }),
         vision_later: None,
     };
@@ -2494,7 +2514,7 @@ fn start_run(state: &AppState, mut slot: Slot, chat: Chat, project: Option<Proje
     let backend_failed = Arc::new(AtomicBool::new(false));
     // In picture mode, questions go to the chat model: the connection when one is set (drawing is counted apart).
     let api_conn = chat.api.as_ref().filter(|_| chat.agent.is_none()).map(|a| a.conn.clone());
-    let host: Arc<dyn Host> = Arc::new(ChannelHost { channel, store: state.store.clone(), usage: state.usage.clone(), backend_failed: backend_failed.clone(), api_conn });
+    let host: Arc<dyn Host> = Arc::new(ChannelHost { channel, chat_id: chat.id.clone(), store: state.store.clone(), usage: state.usage.clone(), backend_failed: backend_failed.clone(), api_conn });
     let settings = state.settings.lock().unwrap().clone();
     let client = state.client.clone();
     let store = state.store.clone();
@@ -2516,8 +2536,21 @@ fn start_run(state: &AppState, mut slot: Slot, chat: Chat, project: Option<Proje
         };
         // "/codex …": the other AI runs without the chat model (nothing is loaded for it).
         let slash_agent = !image_only && chat.messages.last().is_some_and(|m| m.role == Role::User && bhai_core::agents::slash(&m.content).is_some());
+        // "scroll down", "next tab", "click Save" from the ask bar: run at once, no model (same approvals).
+        // The target app is the shell's own record of the talk key press, and only for the Voice chat: never
+        // anything a message or an attachment says.
+        let front = APP.get().and_then(|a| {
+            let h = a.state::<talk_host::TalkHost>();
+            (h.talk.get().voice_chat.as_deref() == Some(chat.id.as_str())).then(|| h.take_target()).flatten()
+        });
+        let instant = match (&front, image_only || slash_agent) {
+            (Some(t), false) => agent::instant_steps(&chat, &t.id, &t.name),
+            _ => None,
+        };
         let mut done = if image_only || shared.is_none() {
             chat
+        } else if let Some((app, steps)) = instant {
+            agent::run_instant(host, chat, rc, app, steps).await
         } else if slash_agent {
             agent::run_slash_agent(host, chat, project, rc).await
         } else if chat.agent.is_some() && !chat.image_mode {
@@ -2613,6 +2646,10 @@ fn start_run(state: &AppState, mut slot: Slot, chat: Chat, project: Option<Proje
                 done.effort = e;
                 let _ = store.save_chat(&done);
             }
+        }
+        // Outside the runs lock: giving Esc back to other apps may wait for the main thread.
+        if let Some(app) = APP.get() {
+            stop_watch::disarm(app, &id);
         }
         let _ = done_channel.send(Event::Done);
     });
@@ -2914,7 +2951,8 @@ async fn send_message(
     }
     // Checked before anything is saved, so a refused request leaves no unanswered message.
     let direct = direct_request(&state, &chat, project.as_ref(), &msg.content)?;
-    if chat.messages.is_empty() || chat.title == "New chat" {
+    let voice = APP.get().and_then(|a| a.state::<talk_host::TalkHost>().talk.get().voice_chat).as_deref() == Some(chat.id.as_str());
+    if !voice && (chat.messages.is_empty() || chat.title == "New chat") {
         chat.title = title_from(&msg.content);
     }
     chat.messages.push(msg.clone());
@@ -3025,6 +3063,117 @@ fn stop(state: State<'_, AppState>, chat_id: String) {
     }
 }
 
+// ---------- voice-first: talk key, ask bar, Voice chat, notes per app (talk_host.rs, bhai_core::talk) ----------
+
+#[derive(Serialize)]
+struct TalkView {
+    enabled: bool,
+    key: String,
+    label: String,
+    speak_replies: bool,
+    companion: bool,
+    notes: std::collections::BTreeMap<String, Vec<String>>,
+    /// Why the key is not active (taken by another app, Wayland…), or empty.
+    problem: String,
+}
+
+static TALK_PROBLEM: Mutex<String> = Mutex::new(String::new());
+
+fn talk_view(app: &tauri::AppHandle) -> TalkView {
+    let s = app.state::<talk_host::TalkHost>().talk.get();
+    TalkView {
+        label: bhai_core::talk::key_label(&s.key),
+        enabled: s.enabled,
+        key: s.key,
+        speak_replies: s.speak_replies,
+        companion: s.companion,
+        notes: s.notes,
+        problem: TALK_PROBLEM.lock().unwrap().clone(),
+    }
+}
+
+#[tauri::command]
+fn talk_settings(app: tauri::AppHandle) -> TalkView {
+    talk_view(&app)
+}
+
+#[tauri::command]
+fn set_talk_settings(app: tauri::AppHandle, enabled: bool, key: String, speak_replies: bool, companion: bool) -> CmdResult<TalkView> {
+    let talk = app.state::<talk_host::TalkHost>().talk.clone();
+    let before = talk.get();
+    talk.set_prefs(enabled, &key, speak_replies, companion).map_err(e2s)?;
+    if let Err(e) = talk_host::apply_key(&app) {
+        // The key could not be taken (another app holds it): the old key stays, saved and working.
+        let _ = talk.set_prefs(before.enabled, &before.key, speak_replies, companion);
+        return Err(e);
+    }
+    *TALK_PROBLEM.lock().unwrap() = String::new();
+    Ok(talk_view(&app))
+}
+
+#[tauri::command]
+fn set_app_notes(app: tauri::AppHandle, app_name: String, notes: Vec<String>) -> CmdResult<TalkView> {
+    app.state::<talk_host::TalkHost>().talk.set_notes(&app_name, notes).map_err(e2s)?;
+    Ok(talk_view(&app))
+}
+
+/// The one continuing Voice chat (his 1/a): made on first use, plain (no project), Work mode, pinned.
+#[tauri::command]
+fn voice_chat(app: tauri::AppHandle, state: State<'_, AppState>) -> CmdResult<String> {
+    let host = app.state::<talk_host::TalkHost>();
+    if let Some(id) = host.talk.get().voice_chat {
+        if let Ok(mut c) = state.store.load_chat(&id) {
+            if !c.archived {
+                // The bar is for acting in apps: a Voice chat switched to Read only or Plan goes back to Work
+                // (only between answers: a running chat keeps its mode until it ends).
+                if c.mode != Mode::Work && !state.runs.lock().unwrap().contains_key(&id) {
+                    c.mode = Mode::Work;
+                    state.store.save_chat(&c).map_err(e2s)?;
+                }
+                return Ok(id);
+            }
+        }
+    }
+    let mut c = new_chat(state.clone(), None, Some(Mode::Work), None)?;
+    c.title = "Voice".into();
+    c.pinned = true;
+    state.store.save_chat(&c).map_err(e2s)?;
+    host.talk.set_voice_chat(Some(c.id.clone())).map_err(e2s)?;
+    let _ = tauri::Emitter::emit_to(&app, "main", "chats-changed", ());
+    Ok(c.id)
+}
+
+/// Guide mode for a chat (the ask bar's Guide switch): app control only looks and points.
+#[tauri::command]
+fn set_guide(state: State<'_, AppState>, chat_id: String, on: bool) {
+    let p = state.perms.lock().unwrap().entry(chat_id).or_default().clone();
+    p.guide.store(on, Ordering::SeqCst);
+}
+
+/// The app that was in front when the talk key went down (None: unknown, or BHAI itself).
+#[tauri::command]
+fn talk_target(app: tauri::AppHandle) -> Option<talk_host::Target> {
+    app.state::<talk_host::TalkHost>().target()
+}
+
+/// Is the talk key held right now? (A bar that was just created asks on mount, so the first press still records.)
+#[tauri::command]
+fn talk_held(app: tauri::AppHandle) -> bool {
+    app.state::<talk_host::TalkHost>().held.load(Ordering::SeqCst)
+}
+
+#[tauri::command]
+fn askbar_hide(app: tauri::AppHandle) {
+    talk_host::hide_askbar(&app);
+}
+
+/// "Open in BHAI" from the ask bar: the main window shows that chat.
+#[tauri::command]
+fn open_chat_in_main(app: tauri::AppHandle, chat_id: String) {
+    show_main(&app);
+    let _ = tauri::Emitter::emit_to(&app, "main", "open-chat", chat_id);
+}
+
 #[tauri::command]
 fn running_chats(state: State<'_, AppState>) -> Vec<String> {
     state.runs.lock().unwrap().keys().cloned().collect()
@@ -3050,13 +3199,14 @@ fn answer_approval(state: State<'_, AppState>, chat_id: String, approval_id: Str
 }
 
 /// BHAI's commands answer only BHAI's own page. Web pages in the browser panel (or any other web view)
-/// are refused before any command code runs.
+/// are refused before any command code runs. The ask bar (talk_host::ASKBAR) is BHAI's own page too (same
+/// bundled code, same CSP, no remote content); the companion window gets no commands.
 fn only_main<F>(inner: F) -> impl Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool + Send + Sync + 'static
 where
     F: Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool + Send + Sync + 'static,
 {
     move |invoke| {
-        if invoke.message.webview_ref().label() != "main" {
+        if !matches!(invoke.message.webview_ref().label(), "main" | talk_host::ASKBAR) {
             invoke.resolver.reject("not allowed");
             return true;
         }
@@ -3461,13 +3611,14 @@ fn build_tray(app: &tauri::App) -> tauri::Result<()> {
     use tauri::Emitter;
     let open_i = MenuItem::with_id(app, "open", "Open BHAI", true, None::<&str>)?;
     let new_i = MenuItem::with_id(app, "new-chat", "New Chat", true, None::<&str>)?;
+    let ask_i = MenuItem::with_id(app, "ask", "Ask BHAI…", true, None::<&str>)?;
     let quit_i = MenuItem::with_id(app, "quit", "Quit BHAI", true, None::<&str>)?;
     let status_i = MenuItem::with_id(app, "model-status", "Model: not loaded", false, None::<&str>)?;
     let unload_i = MenuItem::with_id(app, "unload", "Unload Model", false, None::<&str>)?;
     let update_i = MenuItem::with_id(app, "update", "Check for Updates…", true, None::<&str>)?;
     let menu = Menu::with_items(
         app,
-        &[&open_i, &new_i, &PredefinedMenuItem::separator(app)?, &status_i, &unload_i, &PredefinedMenuItem::separator(app)?, &update_i, &quit_i],
+        &[&open_i, &new_i, &ask_i, &PredefinedMenuItem::separator(app)?, &status_i, &unload_i, &PredefinedMenuItem::separator(app)?, &update_i, &quit_i],
     )?;
     app.manage(TrayItems { status: status_i, unload: unload_i, update: update_i });
     // macOS: a template image is recoloured with the menu bar; otherwise it vanishes in dark mode.
@@ -3494,6 +3645,7 @@ fn build_tray(app: &tauri::App) -> tauri::Result<()> {
                 show_main(app);
                 let _ = app.emit_to("main", "tray-new-chat", ());
             }
+            "ask" => talk_host::show_askbar(app, true),
             "quit" => app.exit(0),
             "update" => updater::from_tray(app),
             "unload" => {
@@ -3646,6 +3798,8 @@ pub fn run() {
     builder
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
+        .plugin(talk_host::plugin())
+        .manage(talk_host::TalkHost::new(Arc::new(bhai_core::talk::Talk::open(&data_root()))))
         .manage(state)
         .manage(terminal::Terminals::default())
         .setup(|app| {
@@ -3655,6 +3809,9 @@ pub fn run() {
             app.manage(browser_host::BrowserHost::new(app.handle().clone()));
             app.manage(chrome_link::ChromeLink::start(app.handle().clone()));
             build_tray(app)?;
+            if let Err(e) = talk_host::apply_key(app.handle()) {
+                *TALK_PROBLEM.lock().unwrap() = e;
+            }
             updater::start_background(app.handle());
             let _ = std::fs::create_dir_all(&app.state::<AppState>().models);
             // Unload the model after the idle time in Settings (read fresh each check).
@@ -3685,6 +3842,15 @@ pub fn run() {
             }
         })
         .invoke_handler(only_main(tauri::generate_handler![
+            talk_settings,
+            set_talk_settings,
+            set_app_notes,
+            voice_chat,
+            talk_target,
+            set_guide,
+            talk_held,
+            askbar_hide,
+            open_chat_in_main,
             app_info,
             quit_app,
             rename_project,
