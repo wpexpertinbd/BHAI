@@ -3,7 +3,7 @@ resolver = "2"
 members = ["crates/bhai-core", "crates/bhai-bridge", "app/src-tauri", "tools/bhai-control-rs"]
 
 [workspace.package]
-version = "0.2.24"
+version = "0.2.25"
 edition = "2021"
 license = "MIT"
 authors = ["BiswasHost"]
