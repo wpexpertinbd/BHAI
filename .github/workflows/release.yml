@@ -10,6 +10,11 @@ name: Release (Windows + Linux)
 on:
   push:
     tags: ['v*']
+    # Caches made by a tag run stay with that tag; only caches made on main are shared with later tags. So a change
+    # to the engines (or this file) runs here on main too, which fills the caches the next release reads. No
+    # release is drafted for a branch run.
+    branches: [main]
+    paths: ['scripts/pins.env', 'scripts/build-engine-linux.sh', 'scripts/build-engine-windows.ps1', '.github/workflows/release.yml']
   workflow_dispatch:
 
 permissions:
@@ -113,8 +118,18 @@ jobs:
             echo "BHAI_TOOLS_DIR=$RUNNER_TEMP/bhvk" >> "$GITHUB_ENV"
           fi
 
-      # Only the Vulkan BUILD toolchain is cached (headers, loader, glslc: ~10 min to build). The engines
-      # themselves are always built fresh from the pinned, commit-verified sources.
+      # The engines' sources and build trees are kept between runs (llama.cpp, whisper.cpp, stable-diffusion.cpp,
+      # Tesseract: ~30 min on Linux, ~45 on Windows from scratch). The engine scripts still check every source
+      # against its pinned commit (no local changes allowed) and let CMake rebuild whatever changed. Any change to
+      # the pins or to an engine script gives a new key, so those runs start from scratch. Only this workflow
+      # (tags + manual runs by the owner) writes these caches.
+      - name: Cache the engine sources and builds
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.os == 'Windows' && 'C:\bhsrc' || format('{0}/bhsrc', runner.temp) }}
+          key: engines-${{ matrix.id }}-${{ hashFiles('scripts/pins.env', 'scripts/build-engine-linux.sh', 'scripts/build-engine-windows.ps1') }}-v1
+
+      # The Vulkan BUILD toolchain (headers, loader, glslc: ~10 min to build).
       - name: Cache the Vulkan build toolchain
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
