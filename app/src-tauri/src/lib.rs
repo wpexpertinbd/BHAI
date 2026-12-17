@@ -17,6 +17,7 @@ mod chrome_link;
 mod engine_host;
 mod terminal;
 mod updater;
+mod login;
 mod stop_watch;
 mod talk_host;
 
@@ -278,7 +279,15 @@ fn save_settings(state: State<'_, AppState>, update: SettingsUpdate) -> CmdResul
     }
     state.store.save_settings(&next).map_err(e2s)?;
     let model_changed = next.engine == "builtin" && (next.local_model != s.local_model || s.engine != "builtin");
+    let login_changed = next.start_at_login != s.start_at_login;
     *s = next;
+    if login_changed {
+        drop(s);
+        if let Some(app) = APP.get() {
+            login::sync(app, true);
+        }
+        s = state.settings.lock().unwrap();
+    }
     // A newly chosen model is measured in the background (skipped if it was tuned before).
     if model_changed {
         if let Some(t) = state.tuning.lock().unwrap().as_ref() {
@@ -3150,6 +3159,18 @@ fn set_guide(state: State<'_, AppState>, chat_id: String, on: bool) {
     p.guide.store(on, Ordering::SeqCst);
 }
 
+/// Start at login is on, but the system holds it back: where the user can allow it (None: fine).
+#[tauri::command]
+fn login_blocked(state: State<'_, AppState>) -> Option<String> {
+    state.settings.lock().unwrap().start_at_login.then(login::blocked_where).flatten().map(str::to_string)
+}
+
+/// Opens the system's own list of login items (macOS Login Items, Windows Startup apps).
+#[tauri::command]
+fn login_open_settings() {
+    login::open_settings();
+}
+
 /// The app that was in front when the talk key went down (None: unknown, or BHAI itself).
 #[tauri::command]
 fn talk_target(app: tauri::AppHandle) -> Option<talk_host::Target> {
@@ -3809,6 +3830,13 @@ pub fn run() {
             app.manage(browser_host::BrowserHost::new(app.handle().clone()));
             app.manage(chrome_link::ChromeLink::start(app.handle().clone()));
             build_tray(app)?;
+            // Started at login: menu bar / tray only, no window (the window is hidden in tauri.conf.json until here).
+            if std::env::args().any(|a| a == login::ARG) {
+                set_dock(app.handle(), false);
+            } else {
+                show_main(app.handle());
+            }
+            login::sync(app.handle(), false);
             if let Err(e) = talk_host::apply_key(app.handle()) {
                 *TALK_PROBLEM.lock().unwrap() = e;
             }
@@ -3849,6 +3877,8 @@ pub fn run() {
             talk_target,
             set_guide,
             talk_held,
+            login_blocked,
+            login_open_settings,
             askbar_hide,
             open_chat_in_main,
             app_info,

@@ -39,7 +39,8 @@ const MAX_TOTAL: u64 = 20 << 30;
 
 /// Not backed up (and never restored into): downloaded models, caches, locks, and restore's own folders.
 fn excluded_top(name: &str) -> bool {
-    matches!(name, "models" | "image-models" | "tmp" | "chrome-extension" | "bhai.lock" | "chrome.lock" | "chrome.sock" | PENDING)
+    // login-entry: "BHAI made this computer's login entry" belongs to this computer, never to a restore elsewhere.
+    matches!(name, "models" | "image-models" | "tmp" | "chrome-extension" | "bhai.lock" | "chrome.lock" | "chrome.sock" | "login-entry" | PENDING)
         || name.starts_with("kvcache")
         || name.starts_with(OLD_PREFIX)
         || name.starts_with("restore-new")

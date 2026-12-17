@@ -96,7 +96,8 @@ You only do this once; updates install from inside BHAI. Voice input asks for th
   deletes or restarts something asks every time.
 
 **Everywhere**
-- Tray / menu-bar app: closing the window keeps BHAI running; quitting stops the model.
+- Tray / menu-bar app: closing the window keeps BHAI running; quitting stops the model. Starts at login (in the
+  menu bar / tray, no window); switch it off in Settings › Start up.
 - Usage page (tokens per day, week, month, year), **Backup & restore** to one password-locked file,
   light and dark, works on small windows too.
 - **Updates itself** from GitHub Releases, signature-checked — nothing installs without your click.

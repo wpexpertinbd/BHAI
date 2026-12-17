@@ -505,6 +505,10 @@ pub struct Settings {
     /// the user types /handoff when they want it; a project set to "Always" still updates by itself).
     #[serde(default = "yes")]
     pub handoff_ask: bool,
+    /// Open BHAI (in the menu bar / tray, no window) when the user logs in. On by default; the OS's own login
+    /// entry is made to match this at every start of an installed copy.
+    #[serde(default = "yes")]
+    pub start_at_login: bool,
     /// Where pictures are made: "auto", "local", or "api:<connection id>:<model>" (see `image::resolve`).
     #[serde(default = "auto")]
     pub picture_source: String,
@@ -581,6 +585,7 @@ impl Default for Settings {
             api_compact_at: api_compact_default(),
             suggest_next: true,
             handoff_ask: true,
+            start_at_login: true,
             picture_source: auto(),
             engine: builtin(),
             connections: vec![],
@@ -623,6 +628,7 @@ pub struct SettingsView {
     pub api_compact_at: u32,
     pub suggest_next: bool,
     pub handoff_ask: bool,
+    pub start_at_login: bool,
     pub engine: String,
     pub local_model: String,
     pub engine_ctx: u32,
@@ -662,6 +668,8 @@ pub struct SettingsUpdate {
     /// the user types /handoff when they want it; a project set to "Always" still updates by itself).
     #[serde(default = "yes")]
     pub handoff_ask: bool,
+    #[serde(default = "yes")]
+    pub start_at_login: bool,
     #[serde(default = "builtin")]
     pub engine: String,
     #[serde(default)]
@@ -838,6 +846,7 @@ impl Settings {
             api_compact_at: self.api_compact_at,
             suggest_next: self.suggest_next,
             handoff_ask: self.handoff_ask,
+            start_at_login: self.start_at_login,
             engine: self.engine.clone(),
             local_model: self.local_model.clone(),
             engine_ctx: self.engine_ctx,
@@ -895,6 +904,7 @@ impl Settings {
         self.api_compact_at = u.api_compact_at.min(2_000_000);
         self.suggest_next = u.suggest_next;
         self.handoff_ask = u.handoff_ask;
+        self.start_at_login = u.start_at_login;
         self.engine = u.engine;
         self.local_model = local_model;
         self.engine_ctx = if u.engine_ctx == 0 { 0 } else { u.engine_ctx.clamp(2048, 1_048_576) };
@@ -1009,6 +1019,7 @@ mod tests {
             api_compact_at: api_compact_default(),
             suggest_next: true,
             handoff_ask: true,
+            start_at_login: true,
             engine: "builtin".into(),
             local_model: String::new(),
             engine_ctx: 0,

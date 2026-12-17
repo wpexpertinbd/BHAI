@@ -10,6 +10,7 @@ import { PickerChoice } from "./PickerChoice";
 import { useEffect, useState, type ReactNode } from "react";
 import { ChevronDown, ChevronRight, Download, FilePlus2, Gauge, X } from "lucide-react";
 import { UpdatesSection } from "./Updates";
+import { isMac, isWindows } from "../lib/platform";
 import { ChromeSection } from "./ChromeSection";
 import { appControlTitle, MacControlSection } from "./MacControlSection";
 import { VoiceFirstSection } from "./VoiceFirstSection";
@@ -161,6 +162,11 @@ export function SettingsDialog({ initial, dataDir, version, onSaved, onClose, on
   const [clearBrave, setClearBrave] = useState(false);
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
+  // Start at login is on but the system holds it back: where to allow it.
+  const [loginBlocked, setLoginBlocked] = useState<string | null>(null);
+  useEffect(() => {
+    api.loginBlocked().then(setLoginBlocked).catch(() => {});
+  }, []);
 
   // `from` = what to save (the form by default); `keyToo` = also the API key typed in the form.
   const update = (from: SettingsView = s, keyToo = true): SettingsUpdate => {
@@ -181,6 +187,7 @@ export function SettingsDialog({ initial, dataDir, version, onSaved, onClose, on
     api_compact_at: s.api_compact_at,
     suggest_next: s.suggest_next,
     handoff_ask: s.handoff_ask,
+    start_at_login: s.start_at_login,
     engine: s.engine,
     local_model: s.local_model,
     engine_ctx: s.engine_ctx,
@@ -431,6 +438,37 @@ export function SettingsDialog({ initial, dataDir, version, onSaved, onClose, on
             </button>
           ))}
         </div>
+        <h3>Start up</h3>
+        <label className="check">
+          <input
+            type="checkbox"
+            checked={s.start_at_login}
+            onChange={(e) => {
+              // Applies at once, like the theme: the login entry is made or removed now.
+              const on = e.target.checked;
+              setS({ ...s, start_at_login: on });
+              api
+                .saveSettings({ ...update(initial, false), start_at_login: on })
+                .then((v) => {
+                  onSaved(v);
+                  setS((cur) => ({ ...cur, start_at_login: v.start_at_login }));
+                  return api.loginBlocked().then(setLoginBlocked);
+                })
+                .catch((err) => setError(errText(err)));
+            }}
+          />
+          Start BHAI when I log in (opens in the {isMac ? "menu bar" : "tray"}, no window)
+        </label>
+        {loginBlocked && (
+          <p className="small" style={{ marginTop: 6, padding: "8px 10px", borderRadius: 8, color: "var(--warn)", background: "var(--warn-bg)" }}>
+            {isMac ? "macOS" : isWindows ? "Windows" : "Your desktop"} is holding this back, so BHAI will not start at login. Allow BHAI in {loginBlocked}.{" "}
+            {(isMac || isWindows) && (
+              <button className="btn" onClick={() => void api.loginOpenSettings()}>
+                Open
+              </button>
+            )}
+          </p>
+        )}
         <h3>Other AIs (Claude Code, Codex, Gemini)</h3>
         <AgentsSection onSignIn={onAgentSignIn} onInstall={onAgentInstall} pickerOnly={s.picker_only ?? {}} onPickerOnly={(id, ids) => void pickerOnly(id, ids)} />
         <h3>Voice</h3>
