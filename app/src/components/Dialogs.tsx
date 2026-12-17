@@ -16,6 +16,32 @@ import { appControlTitle, MacControlSection } from "./MacControlSection";
 import { VoiceFirstSection } from "./VoiceFirstSection";
 import { listen } from "@tauri-apps/api/event";
 
+/// One Settings section that folds (his ask 2026-12-17: closed by default, keeps the page short). Its content mounts
+/// the first time it opens and then stays mounted while folded, so nothing typed inside is lost.
+function Fold({ title, children }: { title: ReactNode; children: ReactNode }) {
+  const [open, setOpen] = useState(false);
+  const [seen, setSeen] = useState(false);
+  return (
+    <section className="fold">
+      <h3>
+        <button
+          type="button"
+          className="fold-head"
+          aria-expanded={open}
+          onClick={() => {
+            setSeen(true);
+            setOpen(!open);
+          }}
+        >
+          {open ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
+          <span>{title}</span>
+        </button>
+      </h3>
+      {seen && <div hidden={!open}>{children}</div>}
+    </section>
+  );
+}
+
 export function gb(n: number) {
   return `${(n / 1e9).toFixed(1)} GB`;
 }
@@ -271,7 +297,7 @@ export function SettingsDialog({ initial, dataDir, version, onSaved, onClose, on
   return (
     <Modal title="Settings" onClose={onClose} wide>
       <div className="form">
-        <h3>Built-in model (runs here)</h3>
+        <Fold title={<>Built-in model (runs here)</>}>
         {(
           <>
             <label className="field">
@@ -356,13 +382,16 @@ export function SettingsDialog({ initial, dataDir, version, onSaved, onClose, on
             <PickerChoice items={(local ?? []).map((m) => ({ id: m.path, label: m.name }))} only={s.picker_only?.builtin ?? null} prefer={s.local_model || undefined} onChange={(ids) => void pickerOnly("builtin", ids)} />
           </>
         )}
-        <h3>API connections</h3>
+        </Fold>
+        <Fold title={<>API connections</>}>
         <ConnectionsSection />
 
-        <h3>Pictures</h3>
+        </Fold>
+        <Fold title={<>Pictures</>}>
         <PicturesSection />
 
-        <h3>Answers</h3>
+        </Fold>
+        <Fold title={<>Answers</>}>
         <div className="grid2">
           <label className="field">
             <span>API connections: context length (0 = ask the server)</span>
@@ -419,7 +448,8 @@ export function SettingsDialog({ initial, dataDir, version, onSaved, onClose, on
           Ask to update the project's handoff note after changes (off: never asks; type /handoff or "update handoff" when you want it)
         </label>
 
-        <h3>Appearance</h3>
+        </Fold>
+        <Fold title={<>Appearance</>}>
         <div className="seg">
           {(["system", "light", "dark"] as const).map((t) => (
             <button
@@ -438,7 +468,8 @@ export function SettingsDialog({ initial, dataDir, version, onSaved, onClose, on
             </button>
           ))}
         </div>
-        <h3>Start up</h3>
+        </Fold>
+        <Fold title={<>Start up</>}>
         <label className="check">
           <input
             type="checkbox"
@@ -469,9 +500,11 @@ export function SettingsDialog({ initial, dataDir, version, onSaved, onClose, on
             )}
           </p>
         )}
-        <h3>Other AIs (Claude Code, Codex, Gemini)</h3>
+        </Fold>
+        <Fold title={<>Other AIs (Claude Code, Codex, Gemini)</>}>
         <AgentsSection onSignIn={onAgentSignIn} onInstall={onAgentInstall} pickerOnly={s.picker_only ?? {}} onPickerOnly={(id, ids) => void pickerOnly(id, ids)} />
-        <h3>Voice</h3>
+        </Fold>
+        <Fold title={<>Voice</>}>
         <div className="seg" role="radiogroup" aria-label="Voice language">
           {([["auto", "Auto (English / বাংলা)"], ["en", "English"], ["bn", "বাংলা"], ["any", "Any language"]] as const).map(([v, label]) => (
             <button key={v} type="button" role="radio" aria-checked={s.voice_lang === v} className={s.voice_lang === v ? "on" : ""} onClick={() => setS({ ...s, voice_lang: v })}>
@@ -481,7 +514,8 @@ export function SettingsDialog({ initial, dataDir, version, onSaved, onClose, on
         </div>
         <p className="muted small">The language you speak into the mic. Auto writes English, or Bangla when it hears Bangla. Any language: Whisper decides (Hindi and others).</p>
         <VoiceLearned onError={setError} />
-        <h3>Internet</h3>
+        </Fold>
+        <Fold title={<>Internet</>}>
         <p className="muted small">
           The AI searches the web and reads pages directly, without a browser. Each new site asks once per chat, unless you chose “Allow always” for it. Searches use DuckDuckGo
           (no account); for more reliable search, add a free Brave Search API key from api-dashboard.search.brave.com.
@@ -496,22 +530,31 @@ export function SettingsDialog({ initial, dataDir, version, onSaved, onClose, on
           )}
         </label>
         <WebAlways onError={setError} />
-        <h3>Connectors</h3>
+        </Fold>
+        <Fold title={<>Connectors</>}>
         <ConnectorsSection onError={setError} />
-        <h3>Plugins</h3>
+        </Fold>
+        <Fold title={<>Plugins</>}>
         <PluginsSection onError={setError} />
-        <h3>Mail</h3>
+        </Fold>
+        <Fold title={<>Mail</>}>
         <MailSection onError={setError} />
-        <h3>AI browser</h3>
+        </Fold>
+        <Fold title={<>AI browser</>}>
         <ChromeSection value={s.ai_browser} onChange={(v) => setS({ ...s, ai_browser: v })} />
-        <h3>{appControlTitle}</h3>
+        </Fold>
+        <Fold title={<>{appControlTitle}</>}>
         <MacControlSection />
-        <h3>Voice-first</h3>
+        </Fold>
+        <Fold title={<>Voice-first</>}>
         <VoiceFirstSection />
-        <h3>Backup &amp; restore</h3>
+        </Fold>
+        <Fold title={<>Backup &amp; restore</>}>
         <BackupSection />
-        <h3>Updates</h3>
+        </Fold>
+        <Fold title={<>Updates</>}>
         <UpdatesSection />
+        </Fold>
         <p className="muted small">
           BHAI {version} · Data folder: <code>{dataDir}</code>
         </p>

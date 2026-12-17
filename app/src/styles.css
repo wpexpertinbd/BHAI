@@ -384,6 +384,13 @@ svg.lucide { flex-shrink: 0; stroke-width: 1.9; }
 .modal-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 14px; flex-wrap: wrap; }
 .form h3 { font-size: 12px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--fg-2); margin: 16px 0 8px; }
 .form h3:first-child { margin-top: 4px; }
+.form .fold { border-bottom: 1px solid var(--line); }
+.form .fold:first-child h3 { margin-top: 0; }
+.form .fold h3 { margin: 0; }
+.form .fold-head { all: unset; box-sizing: border-box; display: flex; align-items: center; gap: 6px; width: 100%; min-height: 40px; cursor: pointer; font: inherit; color: inherit; text-transform: inherit; letter-spacing: inherit; }
+.form .fold-head:hover { color: var(--fg); }
+.form .fold-head:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 4px; }
+.form .fold > div { padding: 2px 0 14px; }
 .field { display: flex; flex-direction: column; gap: 4px; margin-bottom: 10px; min-width: 0; }
 .field > span { font-size: 13px; font-weight: 550; }
 .row { display: flex; gap: 8px; min-width: 0; }
